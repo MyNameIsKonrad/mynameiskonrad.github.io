@@ -56,7 +56,7 @@
 :root {
   --bg: #080d17; --surface: #0f1623; --border: #1a2235;
   --muted: #2d3f57; --dim: #3a5070; --soft: #4a6080;
-  --text: #dce8f5; --ir: #5bb8f5; --cr: #9d7fd4; --sym: #d4ad68; --con: #e58fb8; --green: #4ecb8d;
+  --text: #dce8f5; --ir: #5bb8f5; --ir20: #94b8d4; --cr: #9d7fd4; --sym: #d4ad68; --con: #e58fb8; --green: #4ecb8d;
   --now: #ff6b6b; --clearing: #614f8a; --rising: #94b8d4; --feel: var(--text);
   --toast-text: #8ba3be; --tooltip-bg: #0a1020;
   --safe-top: env(safe-area-inset-top, 0px);
@@ -103,7 +103,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   min-width: 96px; text-align: center; white-space: nowrap;
   box-shadow: 0 4px 16px rgba(0,0,0,0.45); }
 .chart-tooltip .tt-time { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--dim); }
-.chart-tooltip .tt-val { font-family: 'DM Mono', monospace; font-size: 14px; color: var(--ir); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.chart-tooltip .tt-val { font-family: 'DM Mono', monospace; font-size: 14px; color: var(--text); margin-top: 2px; font-variant-numeric: tabular-nums; }
 .chart-tooltip .tt-unit { font-size: 10px; color: var(--dim); margin-left: 4px; }
 /* Dose buttons */
 .dose-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
@@ -294,7 +294,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   <div class="header">
     <div class="title">Medikinetics</div>
     <!-- Static fallback shown until SW broadcasts VERSION; kept in sync with sw.js VERSION by version-stamp.yml. -->
-    <div class="sub"><span id="version-label" style="opacity:.4">20261212.0030</span></div>
+    <div class="sub"><span id="version-label" style="opacity:.4">20261212.0032</span></div>
   </div>
 
   <div class="stats-row">
@@ -408,7 +408,7 @@ const MEDS = {
   // past IR 10 doses still load. IR20 is the same single-phase model at 20 mg.
   IR:  { label: 'Medikinet', shortLabel: 'IR', sublabel: '10mg', totalMg: 10, color: '#5bb8f5',
          phases: [{ offsetHours: 0, mg: 10, durationHours: 4, ka: 2.0 }] },
-  IR20: { label: 'Medikinet', shortLabel: 'IR', sublabel: '20mg', totalMg: 20, color: '#5bb8f5',
+  IR20: { label: 'Medikinet', shortLabel: 'IR', sublabel: '20mg', totalMg: 20, color: '#94b8d4',
           phases: [{ offsetHours: 0, mg: 20, durationHours: 4, ka: 2.0 }] },
   // Medikinet CR and Symkinet MR retired 2026-12-12
   CR:  { label: 'Medikinet CR', shortLabel: 'CR', sublabel: '20mg', totalMg: 20, color: '#9d7fd4', retired: true,
@@ -426,6 +426,13 @@ const MEDS = {
             phases: [{ offsetHours: 0, mg: 10, durationHours: 4, ka: 2.0 },
                      { offsetHours: 4, mg: 10, durationHours: 4, ka: 0.7 }] },
 };
+
+// The total curve is drawn in the text colour, apart from every med's own colour, so it reads as
+// the sum on top of the doses' bands rather than as one more med (Decision #62).
+const TOTAL_COLOR = '#dce8f5';
+
+// Doses stack oldest at the bottom: each one's band sits on the ones taken before it.
+const stackOrder = pills => [...pills].sort((a, b) => a.takenAt - b.takenAt || a.id - b.id);
 
 const OFFSETS = [
   { label: '-30m', ms: 30 * 60000 },
@@ -941,11 +948,14 @@ function _showTooltip(clientX, clientY) {
     updateDoseWhen();
   }
   if (el.dotLayer) {
-    el.dotLayer.innerHTML = allPills.map(pill => {
+    let below = 0; // each dot sits on the top edge of its dose's band
+    el.dotLayer.innerHTML = stackOrder(allPills).map(pill => {
       const v = closest[pill.id] || 0;
-      return `<circle cx="${cx}" cy="${yS(v)}" r="3" fill="${MEDS[pill.type].color}" stroke="var(--bg)" stroke-width="1.5"/>`;
+      if (v < 0.05) return '';
+      below += v;
+      return `<circle cx="${cx}" cy="${yS(below)}" r="3" fill="${MEDS[pill.type].color}" stroke="var(--bg)" stroke-width="1.5"/>`;
     }).join('') +
-    `<circle cx="${cx}" cy="${yS(closest.total)}" r="4" fill="none" stroke="${MEDS.IR.color}" stroke-width="1.5"/>`;
+    `<circle cx="${cx}" cy="${yS(closest.total)}" r="4" fill="none" stroke="${TOTAL_COLOR}" stroke-width="1.5"/>`;
   }
   el.ttTime.textContent = fmt(closest.ts);
   el.ttVal.textContent  = closest.total.toFixed(1);
@@ -991,10 +1001,6 @@ function _attachChartHandlers() {
 }
 
 // ── Chart ─────────────────────────────────────────────────
-function toPolygon(pts, baseY) {
-  return [`${pts[0].x},${baseY}`, ...pts.map(p => `${p.x},${p.y}`), `${pts.at(-1).x},${baseY}`].join(' ');
-}
-
 function renderChart(today, now) {
   const svg    = document.getElementById('chart-svg');
   const W      = svg.clientWidth || 380;
@@ -1021,16 +1027,37 @@ function renderChart(today, now) {
 
   const yTicks = [0, Math.round(maxConc * 0.5), Math.round(maxConc)];
 
-  const pillFills = allPills.map(pill => {
-    const pts = data.map(d => ({ x: xS(d.ts), y: yS(d[pill.id] || 0) }));
-    return `<polygon points="${toPolygon(pts, CH)}" fill="${MEDS[pill.type].color}" fill-opacity="0.1"/>`;
+  // The chart shows how much is in him now and what it is made of (ARCHITECTURE.md, "What the chart is for").
+  // Each dose is a band stacked on the doses still in his system, oldest at the bottom; each band's top
+  // edge is a seam in its med's colour, and the top of the stack is the total. Right of now is the
+  // forecast, drawn at full strength; the past's fills recede but its seams stay visible. At now, a mark on each seam shows each dose's share.
+  const nowXc = Math.max(XPAD, Math.min(W, xS(now)));
+  const iNow = data.reduce((best, d, i) => Math.abs(d.ts - now) < Math.abs(data[best].ts - now) ? i : best, 0);
+  const base = data.map(() => 0);
+  const nowSeams = [];
+  const pillFills = stackOrder(allPills).map(pill => {
+    const c = MEDS[pill.type].color;
+    const lower = data.map((d, i) => ({ x: xS(d.ts), y: yS(base[i]) }));
+    data.forEach((d, i) => { base[i] += d[pill.id] || 0; });
+    if ((data[iNow][pill.id] || 0) >= 0.05) nowSeams.push({ y: yS(base[iNow]), c });
+    const upper = data.map((d, i) => ({ x: xS(d.ts), y: yS(base[i]) }));
+    const poly = [...upper, ...lower.reverse()].map(p => `${p.x},${p.y}`).join(' ');
+    const edge = upper.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x},${p.y}`).join(' ');
+    return `<g clip-path="url(#clip-past)"><polygon points="${poly}" fill="${c}" fill-opacity="0.15"/>` +
+        `<path d="${edge}" fill="none" stroke="${c}" stroke-width="1.5" stroke-linejoin="round"/></g>` +
+      `<g clip-path="url(#clip-future)"><polygon points="${poly}" fill="${c}" fill-opacity="0.3"/>` +
+        `<path d="${edge}" fill="none" stroke="${c}" stroke-width="1.5" stroke-linejoin="round"/></g>`;
   }).join('');
+  const clips = `<defs><clipPath id="clip-past"><rect x="0" y="-10" width="${nowXc}" height="${CH + 20}"/></clipPath>` +
+    `<clipPath id="clip-future"><rect x="${nowXc}" y="-10" width="${W}" height="${CH + 20}"/></clipPath></defs>`;
+  // The seam marks sit under the total's mark; the last seam is the total itself, so it is drawn once, as the total
+  const nowMarks = nowSeams.slice(0, -1).map(m => `<circle cx="${nowXc}" cy="${m.y}" r="2.5" fill="${m.c}" stroke="var(--surface)" stroke-width="1.5"/>`).join('') +
+    (data[iNow].total >= 0.05 ? `<circle cx="${nowXc}" cy="${yS(data[iNow].total)}" r="3.5" fill="${TOTAL_COLOR}" stroke="var(--surface)" stroke-width="1.5"/>` : '');
 
   const totalPts = data.map(d => ({ x: xS(d.ts), y: yS(d.total) }));
   const linePts  = totalPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x},${p.y}`).join(' ');
   const totalLinesSVG = `
-    <polygon points="${toPolygon(totalPts, CH)}" fill="url(#tg)"/>
-    <path d="${linePts}" fill="none" stroke="${MEDS.IR.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+    <path d="${linePts}" fill="none" stroke="${TOTAL_COLOR}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
 
   const nowX = Math.max(XPAD, Math.min(W, xS(now)));
   const feelMarks = feels.filter(f => f.at >= win.start && f.at <= win.end);
@@ -1043,31 +1070,16 @@ function renderChart(today, now) {
   }
   _lastSvgKey = svgKey;
 
-  // Dose markers
-  const markers = allPills.map(pill => {
-    const ts = pill.takenAt;
-    if (ts < win.start || ts > win.end) return '';
-    const x = xS(ts);
-    return `<line x1="${x}" y1="0" x2="${x}" y2="${CH}" stroke="${MEDS[pill.type].color}" stroke-width="1" stroke-opacity=".3" stroke-dasharray="2,4"/>`;
-  }).join('');
-  // Drawn after the now line, so a just-logged dose's name stays readable over it
-
   svg.innerHTML = `
-    <defs>
-      <linearGradient id="tg" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${MEDS.IR.color}" stop-opacity=".28"/>
-        <stop offset="100%" stop-color="${MEDS.IR.color}" stop-opacity=".02"/>
-      </linearGradient>
-    </defs>
     ${yTicks.map(v => `
       <text x="${XPAD - 4}" y="${yS(v) + 3}" font-family="'DM Mono',monospace" font-size="10"
         style="fill:var(--dim)" text-anchor="end">${v}</text>
       <line x1="${XPAD}" y1="${yS(v)}" x2="${W}" y2="${yS(v)}" stroke="#1a2235" stroke-width="${v === 0 ? 1 : 0.5}"/>
     `).join('')}
-    ${pillFills}
+    ${clips}${pillFills}
     ${totalLinesSVG}
-    ${markers}
     <line x1="${nowX}" y1="0" x2="${nowX}" y2="${CH}" style="stroke:var(--now)" stroke-width="1.5" stroke-dasharray="4,3"/>
+    ${nowMarks}
     <text x="${Math.min(nowX + 4, W - 28)}" y="12" font-family="'DM Mono',monospace" font-size="10" style="fill:var(--now)">now</text>
     ${feelMarks.map(f => feelShape(f.feel, xS(f.at), yS(concAtTime(allPills, f.at)), 4.5, 'var(--feel)', 'var(--surface)')).join('')}
     ${xTicks.map(ts => {
@@ -1410,8 +1422,8 @@ function histStripSVG(sod, curve, doses, dayFeels, max, W) {
       last = m;
       pts.push(`${r1(m / 1440 * W)},${yS(p.v)}`);
     }
-    shape = `<polygon points="0,${base} ${pts.join(' ')} ${W},${base}" fill="${MEDS.IR.color}" fill-opacity=".1"/>` +
-      `<polyline points="${pts.join(' ')}" fill="none" stroke="${MEDS.IR.color}" stroke-width="1.5" stroke-linejoin="round"/>`;
+    shape = `<polygon points="0,${base} ${pts.join(' ')} ${W},${base}" fill="${TOTAL_COLOR}" fill-opacity=".08"/>` +
+      `<polyline points="${pts.join(' ')}" fill="none" stroke="${TOTAL_COLOR}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }
   const ticks = doses.map(p =>
     `<line x1="${xS(p.takenAt)}" y1="${base - 6}" x2="${xS(p.takenAt)}" y2="${base}" stroke="${MEDS[p.type].color}" stroke-width="2"/>`).join('');
