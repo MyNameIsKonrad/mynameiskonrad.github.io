@@ -294,7 +294,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   <div class="header">
     <div class="title">Medikinetics</div>
     <!-- Static fallback shown until SW broadcasts VERSION; kept in sync with sw.js VERSION by version-stamp.yml. -->
-    <div class="sub"><span id="version-label" style="opacity:.4">20261212.0032</span></div>
+    <div class="sub"><span id="version-label" style="opacity:.4">20261212.0034</span></div>
   </div>
 
   <div class="stats-row">
@@ -1458,8 +1458,8 @@ function histDayHTML(sod, today, doses, dayFeels, curves, W) {
 }
 
 // "How long it lasts": for each day with a dose of a current med (one of "my meds"), the first check-in
-// of each current feel after that day's dose (past its `countsAfterMs`), measured from the most recent dose. Days are grouped by that
-// day's current-med total, so a step-up to a new strength gets its own row. Medians, with the
+// of each current feel after that day's dose (past its `countsAfterMs`), measured from the most recent dose. Days are grouped by
+// what was taken that day, dose by dose, so a different mix or strength gets its own row. Medians, with the
 // number of days behind each. Hidden until there is at least one such check-in.
 function lastsSummaryHTML(dosesByDay) {
   const first = new Map(); // dose day → { feel: ms after dose } for the first check-in of each kind
@@ -1472,18 +1472,28 @@ function lastsSummaryHTML(dosesByDay) {
     if (rec[f.feel] == null) rec[f.feel] = f.at - d.takenAt;
     first.set(dayOf(d.takenAt), rec);
   }
-  // Rows are what the day was: each med's short name (and, for a med with a food switch, how it was
-  // taken) with its mg, as the History strips write it, so CR fasted, CR food and SYM compare side by side (Decision #53)
-  const doseName = p => { const n = MEDS[p.type].shortLabel ?? MEDS[p.type].label; return hasFedToggle(p) ? `${n} ${p.fed ? 'food' : 'fasted'}` : n; };
-  const groups = new Map(); // day's mix label → { total, days, [feel]: [ms, …] }
+  // Rows are what the day was, dose by dose: each dose as the History list names it (short name, how it was
+  // taken for a med with a food switch, its mg), counted, e.g. `IR 20`, `2 × IR 10`, `IR 10 + IR 20`.
+  // Grouping goes by MEDS key, not by name, since IR 10 and IR 20 share the short name IR and a summed
+  // name pooled one IR 20 with two IR 10s (Decision #65); CR fasted, CR food and SYM stay apart (Decision #53)
+  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  const doseName = p => { const def = MEDS[p.type], n = def.shortLabel ?? def.label; return `${hasFedToggle(p) ? `${n} ${p.fed ? 'food' : 'fasted'}` : n}&nbsp;${def.totalMg}`; };
+  const groups = new Map(); // day's mix (MEDS keys and counts) → { label, total, doses, days, [feel]: [ms, …] }
   for (const [day, doses] of dosesByDay) {
     const current = doses.filter(p => isMine(p.type));
     if (!current.length) continue;
-    const mgBy = new Map();
-    for (const p of current) mgBy.set(doseName(p), (mgBy.get(doseName(p)) ?? 0) + MEDS[p.type].totalMg);
-    const key = [...mgBy].sort((a, b) => a[0].localeCompare(b[0])).map(([n, mg]) => `${n}&nbsp;${mg}`).join(' + ');
+    const kinds = new Map(); // MEDS key, with food state for a med with a food switch → { name, n }
+    for (const p of current) {
+      const k = hasFedToggle(p) ? `${p.type}:${p.fed ? 'food' : 'fasted'}` : p.type;
+      const e = kinds.get(k) ?? { name: doseName(p), n: 0 };
+      e.n++;
+      kinds.set(k, e);
+    }
+    const mix = [...kinds].sort((a, b) => byName(a[1].name, b[1].name) || a[0].localeCompare(b[0]));
+    const key = mix.map(([k, e]) => `${e.n}*${k}`).join('+');
+    const label = mix.map(([, e]) => e.n > 1 ? `${e.n}&nbsp;×&nbsp;${e.name}` : e.name).join(' + ');
     const total = current.reduce((s, p) => s + MEDS[p.type].totalMg, 0);
-    const g = groups.get(key) ?? { total, days: 0, ...Object.fromEntries(ACTIVE_FEELS.map(k => [k, []])) };
+    const g = groups.get(key) ?? { label, total, doses: current.length, days: 0, ...Object.fromEntries(ACTIVE_FEELS.map(k => [k, []])) };
     g.days++;
     const rec = first.get(day) ?? {};
     for (const k of ACTIVE_FEELS) if (rec[k] != null) g[k].push(rec[k]);
@@ -1492,9 +1502,10 @@ function lastsSummaryHTML(dosesByDay) {
   if (![...groups.values()].some(g => ACTIVE_FEELS.some(k => g[k].length))) return '';
   const median = xs => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const days = n => `${n} day${n === 1 ? '' : 's'}`;
-  const rows = [...groups.entries()].sort((a, b) => a[1].total - b[1].total || a[0].localeCompare(b[0])).map(([label, g]) => `
+  // Smallest day first; at the same total, fewer doses first (IR 20 above 2 × IR 10)
+  const rows = [...groups.values()].sort((a, b) => a.total - b.total || a.doses - b.doses || byName(a.label, b.label)).map(g => `
     <tr>
-      <td>${label}<span class="hist-n">${days(g.days)}</span></td>
+      <td>${g.label}<span class="hist-n">${days(g.days)}</span></td>
       ${ACTIVE_FEELS.map(k => g[k].length
         ? `<td>${durStr(Math.round(median(g[k]) / 60000) * 60000) ?? '0m'}<span class="hist-n">${days(g[k].length)}</span></td>`
         : `<td style="color:var(--muted)">—</td>`).join('')}
