@@ -123,8 +123,13 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
 .offset-chip.active { border-color: var(--ir); background: var(--ir-tint); color: var(--ir); }
 .offset-chip.pressing, .offset-chip:active { transform: scale(0.90); transition: border-color var(--t-base), background var(--t-base), color var(--t-base), transform var(--t-press) ease-in; }
 .offset-chip-unset { opacity: .75; }
-.exact-time-chip { flex: 1.25; min-width: 0; height: auto; color-scheme: dark; -webkit-appearance: none; appearance: none; }
-.exact-time-chip::-webkit-calendar-picker-indicator { opacity: .65; filter: invert(69%) sepia(20%) saturate(787%) hue-rotate(176deg); }
+.exact-wrap { position: relative; flex: 1.25; min-width: 0; display: flex; }
+.exact-hint { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; gap: 4px;
+  font-family: 'DM Mono', monospace; font-size: 11px; color: var(--dim); pointer-events: none; }
+.exact-wrap:has(.offset-chip-unset) .exact-hint { display: flex; }
+.exact-wrap .offset-chip-unset { color: transparent; }
+.exact-time-chip { flex: 1; width: 100%; min-width: 0; height: auto; color-scheme: dark; -webkit-appearance: none; appearance: none; }
+.exact-time-chip::-webkit-calendar-picker-indicator { display: none; } /* no room for it beside HH:MM in the chip; iOS never draws one */
 #dose-when { color: var(--ir); }
 [hidden] { display: none !important; }
 /* My meds: which meds have a dose button, chosen on the phone (Decision #59) */
@@ -289,7 +294,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   <div class="header">
     <div class="title">Medikinetics</div>
     <!-- Static fallback shown until SW broadcasts VERSION; kept in sync with sw.js VERSION by version-stamp.yml. -->
-    <div class="sub"><span id="version-label" style="opacity:.4">20261212.0024</span></div>
+    <div class="sub"><span id="version-label" style="opacity:.4">20261212.0030</span></div>
   </div>
 
   <div class="stats-row">
@@ -990,25 +995,6 @@ function toPolygon(pts, baseY) {
   return [`${pts[0].x},${baseY}`, ...pts.map(p => `${p.x},${p.y}`), `${pts.at(-1).x},${baseY}`].join(' ');
 }
 
-// Each dose's short name beside its marker, so meds read apart without relying on colour.
-// A label that would overlap the one before it steps up a row; one that would run past the
-// right edge sits on the left of its marker.
-function doseTagsSVG(doses, xOf, y, size, paper, W, step) {
-  const charW = size * 0.62;
-  const ends = []; // right edge of the last label on each row
-  return [...doses].sort((a, b) => a.takenAt - b.takenAt).map(p => {
-    const def = MEDS[p.type];
-    const text = def.shortLabel ?? def.label;
-    const w = text.length * charW;
-    const x = xOf(p.takenAt);
-    const x0 = x + 3 + w > W ? x - 3 - w : x + 3;
-    let row = ends.findIndex(e => x0 > e + 2);
-    if (row < 0) row = ends.length;
-    ends[row] = x0 + w;
-    return `<text x="${Math.round(x0 * 10) / 10}" y="${y - row * step}" font-family="'DM Mono',monospace" font-size="${size}" font-weight="600" fill="${def.color}" style="stroke:${paper}" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${text}</text>`;
-  }).join('');
-}
-
 function renderChart(today, now) {
   const svg    = document.getElementById('chart-svg');
   const W      = svg.clientWidth || 380;
@@ -1065,7 +1051,6 @@ function renderChart(today, now) {
     return `<line x1="${x}" y1="0" x2="${x}" y2="${CH}" stroke="${MEDS[pill.type].color}" stroke-width="1" stroke-opacity=".3" stroke-dasharray="2,4"/>`;
   }).join('');
   // Drawn after the now line, so a just-logged dose's name stays readable over it
-  const doseTags = doseTagsSVG(allPills.filter(p => p.takenAt >= win.start && p.takenAt <= win.end), xS, CH - 4, 10, 'var(--surface)', W, 12);
 
   svg.innerHTML = `
     <defs>
@@ -1084,7 +1069,6 @@ function renderChart(today, now) {
     ${markers}
     <line x1="${nowX}" y1="0" x2="${nowX}" y2="${CH}" style="stroke:var(--now)" stroke-width="1.5" stroke-dasharray="4,3"/>
     <text x="${Math.min(nowX + 4, W - 28)}" y="12" font-family="'DM Mono',monospace" font-size="10" style="fill:var(--now)">now</text>
-    ${doseTags}
     ${feelMarks.map(f => feelShape(f.feel, xS(f.at), yS(concAtTime(allPills, f.at)), 4.5, 'var(--feel)', 'var(--surface)')).join('')}
     ${xTicks.map(ts => {
       const x = xS(ts);
@@ -1179,7 +1163,8 @@ function render() {
     const or = document.getElementById('offset-row');
     const scrubLabel = scrubTime ? scrubTime.label : '--:--';
     or.innerHTML =
-      `<input type="time" id="manual-time-input" class="offset-chip exact-time-chip ${offsetIdx === SCRUB_IDX ? 'active' : ''} ${!scrubTime ? 'offset-chip-unset' : ''}" value="${scrubTime ? scrubLabel : ''}" aria-label="Exact dose time">` +
+      // iOS draws an empty time input as a blank pill, so an unset chip shows a "time" hint over it
+      `<span class="exact-wrap"><input type="time" id="manual-time-input" class="offset-chip exact-time-chip ${offsetIdx === SCRUB_IDX ? 'active' : ''} ${!scrubTime ? 'offset-chip-unset' : ''}" value="${scrubTime ? scrubLabel : ''}" aria-label="Exact dose time"><span class="exact-hint" aria-hidden="true">time</span></span>` +
       OFFSETS.map((o, i) => `<button class="offset-chip ${i === offsetIdx ? 'active' : ''}" onclick="setOffset(${i})">${o.label}</button>`).join('');
     // Refresh cached ref — element recreated by innerHTML above
     _chart.el.timeInput = document.getElementById('manual-time-input');
@@ -1247,6 +1232,7 @@ function selectExactTimeChip() {
   if (input && !input.value) {
     input.value = timeInputValue(Date.now());
   }
+  input?.classList.remove('offset-chip-unset');
   if (input && input.value && !scrubTime) {
     scrubTime = { ts: timestampForTimeInput(input.value), label: input.value };
   }
@@ -1428,8 +1414,7 @@ function histStripSVG(sod, curve, doses, dayFeels, max, W) {
       `<polyline points="${pts.join(' ')}" fill="none" stroke="${MEDS.IR.color}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }
   const ticks = doses.map(p =>
-    `<line x1="${xS(p.takenAt)}" y1="${base - 6}" x2="${xS(p.takenAt)}" y2="${base}" stroke="${MEDS[p.type].color}" stroke-width="2"/>`).join('') +
-    doseTagsSVG(doses, xS, base - 8, 9, 'var(--bg)', W, 10);
+    `<line x1="${xS(p.takenAt)}" y1="${base - 6}" x2="${xS(p.takenAt)}" y2="${base}" stroke="${MEDS[p.type].color}" stroke-width="2"/>`).join('');
   const marks = dayFeels.map(f =>
     feelShape(f.feel, xS(f.at), yS(curve ? concAtTime(curve.src, f.at) : 0), 3.5, 'var(--feel)', 'var(--bg)')).join('');
   return `<svg class="hist-strip" width="${W}" height="${HIST_H}" aria-hidden="true">
