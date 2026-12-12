@@ -126,6 +126,22 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
 .exact-time-chip { flex: 1.25; min-width: 0; height: auto; color-scheme: dark; -webkit-appearance: none; appearance: none; }
 .exact-time-chip::-webkit-calendar-picker-indicator { opacity: .65; filter: invert(69%) sepia(20%) saturate(787%) hue-rotate(176deg); }
 #dose-when { color: var(--ir); }
+[hidden] { display: none !important; }
+/* My meds: which meds have a dose button, chosen on the phone (Decision #59) */
+.log-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+.log-head .section-label { margin-bottom: 0; }
+#meds-btn { background: none; border: none; padding: 4px 0 4px 12px; margin: -4px 0; font-family: 'DM Mono', monospace;
+  font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .1em; cursor: pointer;
+  touch-action: manipulation; transition: transform var(--t-base) ease-out, color var(--t-base); }
+#meds-btn[aria-expanded="true"] { color: var(--ir); }
+#meds-btn.pressing, #meds-btn:active { transform: scale(0.92); transition: transform var(--t-press) ease-in; }
+.meds-hint { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--dim); margin-bottom: 8px; }
+.med-pick { flex-direction: row; justify-content: space-between; gap: 8px; padding: 12px 14px; border-color: var(--border); color: var(--dim); }
+.med-pick .dose-btn-name { font-size: 14px; }
+.med-pick-text { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; text-align: left; }
+.med-pick-mark { font-family: 'DM Mono', monospace; font-size: 11px; }
+.med-pick[aria-pressed="true"] { border-color: var(--ir); background: var(--ir-tint); color: var(--text); }
+.med-pick[aria-pressed="true"] .med-pick-mark { color: var(--ir); }
 /* Feel bar: one segmented scale, not enough → about right → too much (Decisions #48, #51); neutral like the dose buttons (Decision #7) */
 .feel-row { display: flex; margin-bottom: 8px; border: 1px solid var(--muted); border-radius: 12px; overflow: hidden; }
 .feel-chip { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -273,7 +289,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   <div class="header">
     <div class="title">Medikinetics</div>
     <!-- Static fallback shown until SW broadcasts VERSION; kept in sync with sw.js VERSION by version-stamp.yml. -->
-    <div class="sub"><span id="version-label" style="opacity:.4">20261107.0020</span></div>
+    <div class="sub"><span id="version-label" style="opacity:.4">20261212.0024</span></div>
   </div>
 
   <div class="stats-row">
@@ -307,7 +323,14 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   </div>
 
   <div class="section">
-    <div class="section-label">log<span id="dose-when"></span></div>
+    <div class="log-head">
+      <div class="section-label">log<span id="dose-when"></span></div>
+      <button id="meds-btn" onclick="toggleMedsPanel()" aria-expanded="false" aria-controls="meds-panel">my meds</button>
+    </div>
+    <div id="meds-panel" hidden>
+      <div class="meds-hint">tap to show or hide a dose button</div>
+      <div class="dose-grid" id="meds-grid"></div>
+    </div>
     <div class="dose-grid" id="dose-grid"></div>
     <div class="feel-row" id="feel-row" role="group" aria-label="How the dose feels"></div>
     <div class="offset-row" id="offset-row"></div>
@@ -367,6 +390,8 @@ const concerta = mg => ({
 
 // MEDS keys are storage keys: loadPills drops doses whose type is missing, so a med that is
 // no longer taken stays here with `retired: true` (no dose button, history still renders).
+// `retired` is only the default: once the owner picks his meds on the phone ("my meds",
+// Decision #59), his pick decides which meds get a button, retired or not.
 const MEDS = {
   // Concerta retired 2026-11-07
   CON72: { ...concerta(72), retired: true },
@@ -374,9 +399,14 @@ const MEDS = {
   CON18: { ...concerta(18), retired: true },
   IRH: { label: 'IR',   sublabel: '5mg',           totalMg: 5,  color: '#5bb8f5', retired: true,
          phases: [{ offsetHours: 0, mg: 5,  durationHours: 4, ka: 2.0 }] },
-  IR:  { label: 'IR',   sublabel: '10mg',          totalMg: 10, color: '#5bb8f5', retired: true,
+  // Medikinet (immediate release) 10 and 20 mg, taken again from 2026-12-12; IR keeps its key so
+  // past IR 10 doses still load. IR20 is the same single-phase model at 20 mg.
+  IR:  { label: 'Medikinet', shortLabel: 'IR', sublabel: '10mg', totalMg: 10, color: '#5bb8f5',
          phases: [{ offsetHours: 0, mg: 10, durationHours: 4, ka: 2.0 }] },
-  CR:  { label: 'Medikinet CR', shortLabel: 'CR', sublabel: '20mg', totalMg: 20, color: '#9d7fd4',
+  IR20: { label: 'Medikinet', shortLabel: 'IR', sublabel: '20mg', totalMg: 20, color: '#5bb8f5',
+          phases: [{ offsetHours: 0, mg: 20, durationHours: 4, ka: 2.0 }] },
+  // Medikinet CR and Symkinet MR retired 2026-12-12
+  CR:  { label: 'Medikinet CR', shortLabel: 'CR', sublabel: '20mg', totalMg: 20, color: '#9d7fd4', retired: true,
          phases:       [{ offsetHours: 0, mg: 10, durationHours: 4, ka: 2.0 },
                         { offsetHours: 4, mg: 10, durationHours: 4, ka: 0.7 }],
          // ka=1.0: judgment call — ER beads release early without food but bead matrix
@@ -387,7 +417,7 @@ const MEDS = {
   // It reports no overall bioavailability difference with/without food, but
   // not enough timing data for a separate food phase model. Delayed ka=0.7
   // is an app-level approximation, not a measured Symkinet constant.
-  SYMR20: { label: 'Symkinet MR', shortLabel: 'SYM', sublabel: '20mg', totalMg: 20, color: '#d4ad68',
+  SYMR20: { label: 'Symkinet MR', shortLabel: 'SYM', sublabel: '20mg', totalMg: 20, color: '#d4ad68', retired: true,
             phases: [{ offsetHours: 0, mg: 10, durationHours: 4, ka: 2.0 },
                      { offsetHours: 4, mg: 10, durationHours: 4, ka: 0.7 }] },
 };
@@ -418,6 +448,23 @@ const FEELS = {
   off:     { label: 'off',    shape: 'ring', retired: true },
 };
 const ACTIVE_FEELS = Object.keys(FEELS).filter(k => !FEELS[k].retired);
+
+// My meds: the MEDS keys the owner takes now, picked on the phone (Decision #59). Stored on its own
+// key; until he first picks, the current meds are the non-retired ones. Unknown keys are dropped, and
+// an empty pick falls back to the default, so there is always at least one dose button.
+const MY_MEDS_STORE = 'medikinetics-mymeds-v1';
+function loadMyMeds() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(MY_MEDS_STORE) ?? 'null');
+    if (!Array.isArray(parsed)) return null;
+    const keys = parsed.filter(k => typeof k === 'string' && Object.hasOwn(MEDS, k));
+    return keys.length ? new Set(keys) : null;
+  } catch (e) { console.error('MedKit: my meds load failed', e); return null; }
+}
+let myMeds = loadMyMeds();
+// Is this med one he takes now? Decides its dose button and whether it counts in "how long it lasts".
+function isMine(type) { return myMeds ? myMeds.has(type) : !MEDS[type].retired; }
+function myMedKeys() { return Object.keys(MEDS).filter(isMine); }
 
 // ── PK model ─────────────────────────────────────────────
 // NORM makes "mg eq" IR-peak-equivalent: 1 mg of IR (ka = KA_REF) peaks at exactly 1.0.
@@ -943,6 +990,25 @@ function toPolygon(pts, baseY) {
   return [`${pts[0].x},${baseY}`, ...pts.map(p => `${p.x},${p.y}`), `${pts.at(-1).x},${baseY}`].join(' ');
 }
 
+// Each dose's short name beside its marker, so meds read apart without relying on colour.
+// A label that would overlap the one before it steps up a row; one that would run past the
+// right edge sits on the left of its marker.
+function doseTagsSVG(doses, xOf, y, size, paper, W, step) {
+  const charW = size * 0.62;
+  const ends = []; // right edge of the last label on each row
+  return [...doses].sort((a, b) => a.takenAt - b.takenAt).map(p => {
+    const def = MEDS[p.type];
+    const text = def.shortLabel ?? def.label;
+    const w = text.length * charW;
+    const x = xOf(p.takenAt);
+    const x0 = x + 3 + w > W ? x - 3 - w : x + 3;
+    let row = ends.findIndex(e => x0 > e + 2);
+    if (row < 0) row = ends.length;
+    ends[row] = x0 + w;
+    return `<text x="${Math.round(x0 * 10) / 10}" y="${y - row * step}" font-family="'DM Mono',monospace" font-size="${size}" font-weight="600" fill="${def.color}" style="stroke:${paper}" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${text}</text>`;
+  }).join('');
+}
+
 function renderChart(today, now) {
   const svg    = document.getElementById('chart-svg');
   const W      = svg.clientWidth || 380;
@@ -998,6 +1064,8 @@ function renderChart(today, now) {
     const x = xS(ts);
     return `<line x1="${x}" y1="0" x2="${x}" y2="${CH}" stroke="${MEDS[pill.type].color}" stroke-width="1" stroke-opacity=".3" stroke-dasharray="2,4"/>`;
   }).join('');
+  // Drawn after the now line, so a just-logged dose's name stays readable over it
+  const doseTags = doseTagsSVG(allPills.filter(p => p.takenAt >= win.start && p.takenAt <= win.end), xS, CH - 4, 10, 'var(--surface)', W, 12);
 
   svg.innerHTML = `
     <defs>
@@ -1016,6 +1084,7 @@ function renderChart(today, now) {
     ${markers}
     <line x1="${nowX}" y1="0" x2="${nowX}" y2="${CH}" style="stroke:var(--now)" stroke-width="1.5" stroke-dasharray="4,3"/>
     <text x="${Math.min(nowX + 4, W - 28)}" y="12" font-family="'DM Mono',monospace" font-size="10" style="fill:var(--now)">now</text>
+    ${doseTags}
     ${feelMarks.map(f => feelShape(f.feel, xS(f.at), yS(concAtTime(allPills, f.at)), 4.5, 'var(--feel)', 'var(--surface)')).join('')}
     ${xTicks.map(ts => {
       const x = xS(ts);
@@ -1035,6 +1104,57 @@ function renderChart(today, now) {
   _attachChartHandlers();
 }
 
+// ── Dose buttons and "my meds" ────────────────────────────
+// One button per med he takes now, in MEDS order.
+function buildDoseGrid() {
+  const dg = document.getElementById('dose-grid');
+  dg.innerHTML = '';
+  const active = myMedKeys();
+  active.forEach((type, i) => {
+    const def = MEDS[type];
+    const btn = document.createElement('button');
+    // Odd count: the first (main) dose spans the full row instead of stranding the last one
+    btn.className = i === 0 && active.length % 2 ? 'dose-btn dose-btn--wide' : 'dose-btn';
+    btn.innerHTML = `<span class="dose-btn-name">${def.label}</span><span class="dose-btn-sub">${def.sublabel}</span>`;
+    btn.setAttribute('aria-label', `Log ${def.label} ${def.totalMg} milligrams`);
+    btn.onclick = () => logPill(type);
+    dg.appendChild(btn);
+  });
+}
+
+// The picker lists every med the app models; each tap shows or hides that med's dose button.
+function buildMedsPicker() {
+  document.getElementById('meds-grid').innerHTML = Object.entries(MEDS).map(([type, def]) => {
+    const on = isMine(type);
+    return `<button class="dose-btn med-pick" aria-pressed="${on}" onclick="toggleMyMed('${type}')" aria-label="${def.label} ${def.sublabel}">
+      <span class="med-pick-text"><span class="dose-btn-name">${def.label}</span><span class="dose-btn-sub">${def.sublabel}</span></span><span class="med-pick-mark">${on ? 'on' : 'off'}</span></button>`;
+  }).join('');
+}
+
+function toggleMedsPanel() {
+  const panel = document.getElementById('meds-panel'), btn = document.getElementById('meds-btn');
+  const open = panel.hidden;
+  if (open) buildMedsPicker();
+  panel.hidden = !open;
+  document.getElementById('dose-grid').hidden = open;
+  document.getElementById('feel-row').hidden = open;
+  btn.textContent = open ? 'done' : 'my meds';
+  btn.setAttribute('aria-expanded', String(open));
+}
+
+function toggleMyMed(type) {
+  const next = new Set(myMedKeys());
+  if (next.has(type)) { if (next.size === 1) return; next.delete(type); } // keep at least one button
+  else next.add(type);
+  myMeds = next;
+  try { localStorage.setItem(MY_MEDS_STORE, JSON.stringify([...next])); }
+  catch (e) { console.error('MedKit: my meds save failed', e); }
+  buildMedsPicker();
+  buildDoseGrid();
+  _historyKey = null; // "how long it lasts" counts only his current meds
+  renderHistory();
+}
+
 // ── Render ────────────────────────────────────────────────
 function render() {
   const now   = Date.now();
@@ -1043,20 +1163,8 @@ function render() {
   updateStats(today, now);
   renderChart(today, now);
 
-  // Dose buttons (static, only build once)
-  const dg = document.getElementById('dose-grid');
-  if (!dg.children.length) {
-    const active = Object.entries(MEDS).filter(([, def]) => !def.retired);
-    active.forEach(([type, def], i) => {
-      const btn = document.createElement('button');
-      // Odd count: the first (main) dose spans the full row instead of stranding the last one
-      btn.className = i === 0 && active.length % 2 ? 'dose-btn dose-btn--wide' : 'dose-btn';
-      btn.innerHTML = `<span class="dose-btn-name">${def.label}</span><span class="dose-btn-sub">${def.sublabel}</span>`;
-      btn.setAttribute('aria-label', `Log ${def.label} ${def.totalMg} milligrams`);
-      btn.onclick = () => logPill(type);
-      dg.appendChild(btn);
-    });
-  }
+  // Dose buttons (built once, and again when "my meds" changes)
+  if (!document.getElementById('dose-grid').children.length) buildDoseGrid();
 
   // Feel bar (static, only build once): the non-retired scale, left to right, timed by the same when-row as the doses
   const fr = document.getElementById('feel-row');
@@ -1320,7 +1428,8 @@ function histStripSVG(sod, curve, doses, dayFeels, max, W) {
       `<polyline points="${pts.join(' ')}" fill="none" stroke="${MEDS.IR.color}" stroke-width="1.5" stroke-linejoin="round"/>`;
   }
   const ticks = doses.map(p =>
-    `<line x1="${xS(p.takenAt)}" y1="${base - 6}" x2="${xS(p.takenAt)}" y2="${base}" stroke="${MEDS[p.type].color}" stroke-width="2"/>`).join('');
+    `<line x1="${xS(p.takenAt)}" y1="${base - 6}" x2="${xS(p.takenAt)}" y2="${base}" stroke="${MEDS[p.type].color}" stroke-width="2"/>`).join('') +
+    doseTagsSVG(doses, xS, base - 8, 9, 'var(--bg)', W, 10);
   const marks = dayFeels.map(f =>
     feelShape(f.feel, xS(f.at), yS(curve ? concAtTime(curve.src, f.at) : 0), 3.5, 'var(--feel)', 'var(--bg)')).join('');
   return `<svg class="hist-strip" width="${W}" height="${HIST_H}" aria-hidden="true">
@@ -1351,7 +1460,7 @@ function histDayHTML(sod, today, doses, dayFeels, curves, W) {
     </div>`;
 }
 
-// "How long it lasts": for each day with a dose of a current (non-retired) med, the first check-in
+// "How long it lasts": for each day with a dose of a current med (one of "my meds"), the first check-in
 // of each current feel after that day's dose (past its `countsAfterMs`), measured from the most recent dose. Days are grouped by that
 // day's current-med total, so a step-up to a new strength gets its own row. Medians, with the
 // number of days behind each. Hidden until there is at least one such check-in.
@@ -1359,7 +1468,7 @@ function lastsSummaryHTML(dosesByDay) {
   const first = new Map(); // dose day → { feel: ms after dose } for the first check-in of each kind
   for (const f of [...feels].sort((a, b) => a.at - b.at)) {
     const d = doseBefore(f.at);
-    if (!d || MEDS[d.type].retired) continue; // a check-in after a retired dose is about that dose
+    if (!d || !isMine(d.type)) continue;      // a check-in after a dose of another med is about that dose
     if (FEELS[f.feel].retired) continue;       // retired feels still draw, but only the current scale counts
     if (f.at - d.takenAt < (FEELS[f.feel].countsAfterMs ?? 0)) continue;
     const rec = first.get(dayOf(d.takenAt)) ?? {};
@@ -1371,7 +1480,7 @@ function lastsSummaryHTML(dosesByDay) {
   const doseName = p => { const n = MEDS[p.type].shortLabel ?? MEDS[p.type].label; return hasFedToggle(p) ? `${n} ${p.fed ? 'food' : 'fasted'}` : n; };
   const groups = new Map(); // day's mix label → { total, days, [feel]: [ms, …] }
   for (const [day, doses] of dosesByDay) {
-    const current = doses.filter(p => !MEDS[p.type].retired);
+    const current = doses.filter(p => isMine(p.type));
     if (!current.length) continue;
     const mgBy = new Map();
     for (const p of current) mgBy.set(doseName(p), (mgBy.get(doseName(p)) ?? 0) + MEDS[p.type].totalMg);
@@ -1497,7 +1606,7 @@ document.addEventListener('change', e => {
 
 // ── Press feedback (iOS :active workaround) ───────────────
 (function() {
-  const SEL = '.dose-btn, .feel-chip, .offset-chip, .fed-toggle, .x-btn, #undo-btn, #export-btn, #import-btn, #history-more';
+  const SEL = '.dose-btn, .feel-chip, .offset-chip, .fed-toggle, .x-btn, #undo-btn, #export-btn, #import-btn, #history-more, #meds-btn';
   const MIN_MS = 90;
   const pressAt = new WeakMap();
   const pressed = new Set();
