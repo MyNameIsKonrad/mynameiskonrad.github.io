@@ -116,19 +116,21 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
 .dose-btn-name { font-size: 16px; font-weight: 700; letter-spacing: .04em; }
 .dose-btn-sub { font-family: 'DM Mono', monospace; font-size: 10px; opacity: .6; }
 /* Offset chips */
-.offset-row { display: flex; gap: 8px; flex-wrap: nowrap; }
-.offset-chip { flex: 1; font-family: 'DM Mono', monospace; font-size: 11px; padding: 4px 8px;
+.offset-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; } /* six equal tracks: two per dose button, two per feel chip, so the row sits on the grid above */
+.offset-chip { min-width: 0; font-family: 'DM Mono', monospace; font-size: 11px; padding: 4px 8px;
   border-radius: 20px; border: 1px solid var(--border); background: transparent; text-align: center;
   color: var(--dim); cursor: pointer; touch-action: manipulation; transition: border-color var(--t-base), background var(--t-base), color var(--t-base), transform var(--t-base) ease-out; }
 .offset-chip.active { border-color: var(--ir); background: var(--ir-tint); color: var(--ir); }
 .offset-chip.pressing, .offset-chip:active { transform: scale(0.90); transition: border-color var(--t-base), background var(--t-base), color var(--t-base), transform var(--t-press) ease-in; }
 .offset-chip-unset { opacity: .75; }
-.exact-wrap { position: relative; flex: 1.25; min-width: 0; display: flex; }
+.exact-wrap { position: relative; min-width: 0; display: flex; }
 .exact-hint { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; gap: 4px;
   font-family: 'DM Mono', monospace; font-size: 11px; color: var(--dim); pointer-events: none; }
 .exact-wrap:has(.offset-chip-unset) .exact-hint { display: flex; }
 .exact-wrap .offset-chip-unset { color: transparent; }
-.exact-time-chip { flex: 1; width: 100%; min-width: 0; height: auto; color-scheme: dark; -webkit-appearance: none; appearance: none; }
+.exact-time-chip { flex: 1 1 0; display: block; width: 100%; max-width: 100%; min-width: 0; height: auto; color-scheme: dark; -webkit-appearance: none; appearance: none; }
+/* iOS left-aligns the time inside the field; centre it like the other chips' labels */
+.exact-time-chip::-webkit-date-and-time-value { text-align: center; }
 .exact-time-chip::-webkit-calendar-picker-indicator { display: none; } /* no room for it beside HH:MM in the chip; iOS never draws one */
 #dose-when { color: var(--ir); }
 [hidden] { display: none !important; }
@@ -294,7 +296,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   <div class="header">
     <div class="title">Medikinetics</div>
     <!-- Static fallback shown until SW broadcasts VERSION; kept in sync with sw.js VERSION by version-stamp.yml. -->
-    <div class="sub"><span id="version-label" style="opacity:.4">20261212.0034</span></div>
+    <div class="sub"><span id="version-label" style="opacity:.4">20261213.0035</span></div>
   </div>
 
   <div class="stats-row">
@@ -1175,8 +1177,8 @@ function render() {
     const or = document.getElementById('offset-row');
     const scrubLabel = scrubTime ? scrubTime.label : '--:--';
     or.innerHTML =
-      // iOS draws an empty time input as a blank pill, so an unset chip shows a "time" hint over it
-      `<span class="exact-wrap"><input type="time" id="manual-time-input" class="offset-chip exact-time-chip ${offsetIdx === SCRUB_IDX ? 'active' : ''} ${!scrubTime ? 'offset-chip-unset' : ''}" value="${scrubTime ? scrubLabel : ''}" aria-label="Exact dose time"><span class="exact-hint" aria-hidden="true">time</span></span>` +
+      // iOS draws an empty time input as a blank pill, so an unset chip shows an empty clock, "--:--", over it
+      `<span class="exact-wrap"><input type="time" id="manual-time-input" class="offset-chip exact-time-chip ${offsetIdx === SCRUB_IDX ? 'active' : ''} ${!scrubTime ? 'offset-chip-unset' : ''}" value="${scrubTime ? scrubLabel : ''}" aria-label="Exact dose time"><span class="exact-hint" aria-hidden="true">--:--</span></span>` +
       OFFSETS.map((o, i) => `<button class="offset-chip ${i === offsetIdx ? 'active' : ''}" onclick="setOffset(${i})">${o.label}</button>`).join('');
     // Refresh cached ref — element recreated by innerHTML above
     _chart.el.timeInput = document.getElementById('manual-time-input');
