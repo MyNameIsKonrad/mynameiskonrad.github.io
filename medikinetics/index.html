@@ -151,8 +151,8 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
 .med-pick[aria-pressed="true"] .med-pick-mark { color: var(--ir); }
 /* Feel bar: one segmented scale, not enough → about right → too much (Decisions #48, #51); neutral like the dose buttons (Decision #7) */
 .feel-row { display: flex; margin-bottom: 8px; border: 1px solid var(--muted); border-radius: 12px; overflow: hidden; }
-.feel-chip { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  font-family: 'DM Mono', monospace; font-size: 12px; padding: 12px 4px; white-space: nowrap;
+.feel-chip { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  font-family: 'DM Mono', monospace; font-size: 12px; padding: 12px 2px; white-space: nowrap;
   background: transparent; border: none; color: var(--feel); cursor: pointer; touch-action: manipulation;
   transition: opacity var(--t-base), background var(--t-base); }
 .feel-chip + .feel-chip { border-left: 1px solid var(--muted); }
@@ -199,11 +199,11 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   padding: 12px 0; border-bottom: 1px solid var(--surface); contain: layout style; }
 .log-row.expired { opacity: .3; }
 .log-type { font-size: 13px; font-weight: 700; min-width: 36px; }
-.log-mg { font-family: 'DM Mono', monospace; font-size: 12px; color: var(--soft); min-width: 53px; }
+.log-mg { font-family: 'DM Mono', monospace; font-size: 12px; color: var(--soft); min-width: 59px; }
 .log-t { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--dim); flex: 1; }
 .log-status { font-family: 'DM Mono', monospace; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
-/* 97px = the widest label ("about right"); with .log-mg's 53px every row's time starts at the same x */
-.log-feel { display: inline-flex; align-items: center; gap: 6px; min-width: 97px;
+/* 103px = an 18px sticker, the gap and the widest label ("about right"); with .log-mg's 59px every row's time starts at the same x */
+.log-feel { display: inline-flex; align-items: center; gap: 6px; min-width: 103px;
   font-family: 'DM Mono', monospace; font-size: 12px; color: var(--feel); }
 /* Buttons */
 .x-btn { background: none; border: none; color: var(--muted); font-size: 20px;
@@ -296,7 +296,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text);
   <div class="header">
     <div class="title">Medikinetics</div>
     <!-- Static fallback shown until SW broadcasts VERSION; kept in sync with sw.js VERSION by version-stamp.yml. -->
-    <div class="sub"><span id="version-label" style="opacity:.4">20261213.0035</span></div>
+    <div class="sub"><span id="version-label" style="opacity:.4">20261213.0037</span></div>
   </div>
 
   <div class="stats-row">
@@ -449,13 +449,13 @@ const SCRUB_IDX = -1;
 // FEELS keys are storage keys like MEDS keys: loadFeels drops a check-in whose `feel` is not a key
 // here, so never remove or rename one; retire it instead (`retired: true`: no button, past check-ins
 // still load and draw). Non-retired entries are the bar's buttons, left to right. `shape` is the
-// mark on the chart. `countsAfterMs`: in "how long it lasts", a check-in this soon after its dose
+// sticker (or a retired feel's old mark) on the chart, in the bar and in the lists. `countsAfterMs`: in "how long it lasts", a check-in this soon after its dose
 // does not count ("not enough" in the first hours is waiting for the dose to kick in).
 // Labels are display only (Decision #51): the keys `more` / `good` / `intense` predate them.
 const FEELS = {
-  more:    { label: 'not enough',  shape: 'up', countsAfterMs: 2 * 3600000 },
-  good:    { label: 'about right', shape: 'dot' },
-  intense: { label: 'too much',    shape: 'down' },
+  more:    { label: 'not enough',  shape: 'sleepy', countsAfterMs: 2 * 3600000 },
+  good:    { label: 'about right', shape: 'happy' },
+  intense: { label: 'too much',    shape: 'frazzled' },
   // The first scale, retired 2026-09-23
   on:      { label: 'on',     shape: 'dot',  retired: true },
   fading:  { label: 'fading', shape: 'half', retired: true },
@@ -651,25 +651,59 @@ function doseBefore(ts) {
   return best;
 }
 const afterDose = f => { const d = doseBefore(f.at); return d ? (durStr(f.at - d.takenAt) ?? '0m') : null; };
-// Check-ins are told apart by shape, not hue (issue #35), from FEELS[feel].shape. The scale's marks
-// point the way the owner would move the curve: up = not enough, dot = about right, down = too much.
-// Retired feels keep their marks (half = fading, ring = off). `ink` draws the mark; `paper` is the
-// halo and hollow fill ('none' lets the background through).
-function feelShape(feel, cx, cy, r, ink, paper) {
+// Check-ins are stickers (Decision #67): little die-cut characters, one per feel, told apart by shape and
+// face as well as color, since he can't tell some hues apart: a sleepy blue blob for not enough, a happy
+// green face for about right, a frazzled orange starburst for too much. Each is drawn once, in a 24-unit
+// box centered on 0,0: a drop shadow, a white die-cut border, the colored body, then the face and a gloss.
+// Retired feels keep their old marks in `--feel` (dot = on, half = fading, ring = off).
+const STICKER_INK = '#0b1220';
+function dieCut(sil, body, face, border = 3.4) {
+  const as = (fill, w) => sil.replace(/\/>/g, w
+    ? ` style="fill:${fill};stroke:${fill}" stroke-width="${w}" stroke-linejoin="round"/>`
+    : ` style="fill:${fill}"/>`);
+  return `<g transform="translate(0.7,1.7)">${as('rgba(0,0,0,.5)', border)}</g>${as('#fff', border)}${as(body, 0)}${face}`;
+}
+const gloss = (x, y, rx, ry) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(-30 ${x} ${y})" style="fill:#fff;opacity:.45"/>`;
+const STARBURST = Array.from({ length: 24 }, (_, i) => {
+  const r = i % 2 ? 7.6 : 10.4, t = (i / 24) * 2 * Math.PI - Math.PI / 2;
+  return `${(r * Math.cos(t)).toFixed(2)},${(r * Math.sin(t)).toFixed(2)}`;
+}).join(' ');
+const STICKER_ART = {
+  sleepy: dieCut(
+    `<path d="M-8,1 C-8,-5 -4,-8.5 0,-8.5 C4,-8.5 8,-5 8,1 C8,4 9.8,5 9.8,6.6 C9.8,8.8 6,8.7 4,8.3 C2,7.9 -2,7.9 -4,8.3 C-6,8.7 -9.8,8.8 -9.8,6.6 C-9.8,5 -8,4 -8,1 Z"/>`, '#4f8bff',
+    `<path d="M-5,-1 L-1.8,-1 M1.8,-1 L5,-1" style="stroke:${STICKER_INK}" stroke-width="1.6" stroke-linecap="round"/>` +
+    `<path d="M-5,-1.2 Q-3.4,0.6 -1.8,-1.2 M1.8,-1.2 Q3.4,0.6 5,-1.2" style="fill:${STICKER_INK}"/>` +
+    `<circle cx="0" cy="3.6" r="1.3" style="fill:${STICKER_INK}"/>` + gloss(-4, -5, 2.2, 1.1)),
+  happy: dieCut(`<circle cx="0" cy="0" r="9"/>`, '#3ddc97',
+    `<path d="M-5,-0.5 Q-3.4,-3 -1.8,-0.5 M1.8,-0.5 Q3.4,-3 5,-0.5" style="fill:none;stroke:${STICKER_INK}" stroke-width="1.6" stroke-linecap="round"/>` +
+    `<path d="M-3.8,2.2 Q0,6.4 3.8,2.2 Z" style="fill:${STICKER_INK};stroke:${STICKER_INK}" stroke-width="1.2" stroke-linejoin="round"/>` +
+    `<circle cx="-6" cy="2.6" r="1.4" style="fill:#ff7aa8;opacity:.8"/><circle cx="6" cy="2.6" r="1.4" style="fill:#ff7aa8;opacity:.8"/>` + gloss(-4.5, -5, 2.2, 1.1)),
+  frazzled: dieCut(`<polygon points="${STARBURST}"/>`, '#ff8a2a',
+    `<circle cx="-3.3" cy="-1.2" r="2.3" style="fill:#fff;stroke:${STICKER_INK}" stroke-width="1.2"/><circle cx="3.3" cy="-1.2" r="2.3" style="fill:#fff;stroke:${STICKER_INK}" stroke-width="1.2"/>` +
+    `<circle cx="-3.3" cy="-1.2" r="0.9" style="fill:${STICKER_INK}"/><circle cx="3.3" cy="-1.2" r="0.9" style="fill:${STICKER_INK}"/>` +
+    `<path d="M-4,4 L-2.4,2.8 L-0.8,4 L0.8,2.8 L2.4,4 L4,2.8" style="fill:none;stroke:${STICKER_INK}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`, 3),
+};
+const STICKER_TILT = { sleepy: -7, happy: 4, frazzled: 8 }; // stuck on by hand: each leans its own way
+// A check-in's mark at (cx, cy): a sticker 22 px across at s = 1 (the chart), or a retired feel's old mark.
+// `ink` and `paper` draw the old marks only: the mark, and its halo or hollow fill ('none' lets the background through).
+function feelMark(feel, cx, cy, s, ink, paper) {
   const shape = FEELS[feel].shape;
-  // r + 0.75 so the filled mark is as big as the rings (whose stroke adds 0.75); its stroke is a halo
-  if (shape === 'dot') return `<circle cx="${cx}" cy="${cy}" r="${r + 0.75}" style="fill:${ink};stroke:${paper}" stroke-width="1.5"/>`;
-  if (shape === 'up' || shape === 'down') {
-    // Equilateral triangle, its box centered on (cx, cy): h is half its height, w half its base
-    const h = 0.75 * (r + 1.5), w = 0.866 * (r + 1.5), tip = shape === 'up' ? -h : h;
-    const p = (x, y) => `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`;
-    return `<polygon points="${p(cx, cy + tip)} ${p(cx - w, cy - tip)} ${p(cx + w, cy - tip)}" style="fill:${ink};stroke:${paper}" stroke-width="1.5" stroke-linejoin="round"/>`;
+  if (STICKER_ART[shape]) {
+    // Where it lands nudges the tilt a little, so neighbouring stickers don't line up like a pattern
+    const tilt = STICKER_TILT[shape] + ((Math.round(cx) % 5) - 2) * 2;
+    return `<g transform="translate(${cx},${cy}) rotate(${tilt}) scale(${(22 * s / 24).toFixed(3)})">${STICKER_ART[shape]}</g>`;
   }
+  const r = 4.5 * s;
+  if (shape === 'dot') return `<circle cx="${cx}" cy="${cy}" r="${r + 0.75}" style="fill:${ink};stroke:${paper}" stroke-width="1.5"/>`;
   const ring = `<circle cx="${cx}" cy="${cy}" r="${r}" style="fill:${paper};stroke:${ink}" stroke-width="1.5"/>`;
   return shape === 'half' ? ring + `<path d="M${cx},${cy - r}A${r},${r} 0 0 0 ${cx},${cy + r}Z" style="fill:${ink}"/>` : ring;
 }
-const feelIcon = feel =>
-  `<svg class="feel-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">${feelShape(feel, 6, 6, 4.5, 'currentColor', 'none')}</svg>`;
+// The same sticker beside a word (the feel bar, the 24 h log, History's list), `px` across.
+function feelIcon(feel, px = 18) {
+  const shape = FEELS[feel].shape;
+  if (STICKER_ART[shape]) return `<svg class="feel-icon" width="${px}" height="${px}" viewBox="-13 -13 26 26" style="overflow:visible" aria-hidden="true"><g transform="rotate(${STICKER_TILT[shape]})">${STICKER_ART[shape]}</g></svg>`;
+  return `<svg class="feel-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">${feelMark(feel, 6, 6, 1, 'currentColor', 'none')}</svg>`;
+}
 function updateStats(today, now) {
   const taken  = today.filter(p => p.takenAt >= startOfLocalDay()).reduce((s, p) => s + MEDS[p.type].totalMg, 0);
   const inSys  = concAtTime(today, now);
@@ -1083,7 +1117,7 @@ function renderChart(today, now) {
     <line x1="${nowX}" y1="0" x2="${nowX}" y2="${CH}" style="stroke:var(--now)" stroke-width="1.5" stroke-dasharray="4,3"/>
     ${nowMarks}
     <text x="${Math.min(nowX + 4, W - 28)}" y="12" font-family="'DM Mono',monospace" font-size="10" style="fill:var(--now)">now</text>
-    ${feelMarks.map(f => feelShape(f.feel, xS(f.at), yS(concAtTime(allPills, f.at)), 4.5, 'var(--feel)', 'var(--surface)')).join('')}
+    ${feelMarks.map(f => feelMark(f.feel, xS(f.at), yS(concAtTime(allPills, f.at)), 1, 'var(--feel)', 'var(--surface)')).join('')}
     ${xTicks.map(ts => {
       const x = xS(ts);
       if (x < XPAD + 10 || x > W - 10) return '';
@@ -1168,7 +1202,7 @@ function render() {
   const fr = document.getElementById('feel-row');
   if (!fr.children.length) {
     fr.innerHTML = ACTIVE_FEELS.map(key =>
-      `<button class="feel-chip" onclick="logFeel('${key}')" aria-label="Log how it feels: ${FEELS[key].label}">${feelIcon(key)}${FEELS[key].label}</button>`
+      `<button class="feel-chip" onclick="logFeel('${key}')" aria-label="Log how it feels: ${FEELS[key].label}">${feelIcon(key, 22)}${FEELS[key].label}</button>`
     ).join('');
   }
 
@@ -1430,7 +1464,7 @@ function histStripSVG(sod, curve, doses, dayFeels, max, W) {
   const ticks = doses.map(p =>
     `<line x1="${xS(p.takenAt)}" y1="${base - 6}" x2="${xS(p.takenAt)}" y2="${base}" stroke="${MEDS[p.type].color}" stroke-width="2"/>`).join('');
   const marks = dayFeels.map(f =>
-    feelShape(f.feel, xS(f.at), yS(curve ? concAtTime(curve.src, f.at) : 0), 3.5, 'var(--feel)', 'var(--bg)')).join('');
+    feelMark(f.feel, xS(f.at), yS(curve ? concAtTime(curve.src, f.at) : 0), 0.75, 'var(--feel)', 'var(--bg)')).join('');
   return `<svg class="hist-strip" width="${W}" height="${HIST_H}" aria-hidden="true">
     <line x1="0" y1="${base}" x2="${W}" y2="${base}" style="stroke:var(--border)" stroke-width="1"/>${grid}${shape}${ticks}${marks}</svg>`;
 }
@@ -1445,7 +1479,7 @@ function histDayHTML(sod, today, doses, dayFeels, curves, W) {
     }),
     ...dayFeels.map(f => {
       const after = afterDose(f);
-      return { ts: f.at, html: `<span class="hist-item">${feelIcon(f.feel)}${FEELS[f.feel].label} ${fmt(f.at)}${after ? ` · ${after}` : ''}</span>` };
+      return { ts: f.at, html: `<span class="hist-item">${feelIcon(f.feel, 16)}${FEELS[f.feel].label} ${fmt(f.at)}${after ? ` · ${after}` : ''}</span>` };
     }),
   ].sort((a, b) => a.ts - b.ts).map(i => i.html).join('');
   return `
